@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1M Market Scanner (BD Time)</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #0b1120;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 360px;
+      background: #131c31;
+      border: 1px solid #28354f;
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    select, button.refresh-btn {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: bold;
+    }
+    button.refresh-btn {
+      cursor: pointer;
+      background: #2563eb;
+      border-color: #3b82f6;
+    }
+    .status {
+      text-align: center;
+      font-size: 12px;
+      letter-spacing: 0.6px;
+      color: #38bdf8;
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+    .signal-box {
+      background: #0d1424;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 16px 10px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .signal-text {
+      font-size: 28px;
+      font-weight: 800;
+      margin: 4px 0;
+    }
+    .up { color: #22c55e; }
+    .down { color: #ef4444; }
+    .wait { color: #facc15; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .meta-box {
+      background: #0d1424;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .meta-label {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 3px;
+    }
+    .meta-val {
+      font-size: 14px;
+      font-weight: bold;
+      color: #f1f5f9;
+    }
+    .footer-note {
+      font-size: 11px;
+      color: #94a3b8;
+      text-align: center;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-bar">
+      <select id="modeSelect">
+        <option value="OTC">OTC Market</option>
+        <option value="REAL">Real Market</option>
+      </select>
+      <select id="pairSelect">
+        <option value="EUR/USD">EUR/USD</option>
+        <option value="GBP/USD">GBP/USD</option>
+        <option value="USD/JPY">USD/JPY</option>
+        <option value="USD/BDT">USD/BDT</option>
+      </select>
+      <button class="refresh-btn" id="scanBtn">Scan</button>
+    </div>
+
+    <div class="status" id="statusText">● 1M LIVE TIMER ACTIVE</div>
+
+    <div class="signal-box">
+      <div class="meta-label" id="pairModeLabel">OTC • EUR/USD</div>
+      <div class="signal-text wait" id="signalText">WAIT</div>
+      <div class="meta-label" id="indText">RSI: 50.0 | EMA: Neutral</div>
+    </div>
+
+    <div class="meta-grid">
+      <div class="meta-box">
+        <div class="meta-label">Bangladesh Time (UTC+6)</div>
+        <div class="meta-val" id="bdTime">--:--:--</div>
+      </div>
+      <div class="meta-box">
+        <div class="meta-label">1 Min Candle Left</div>
+        <div class="meta-val" id="countdown">60s</div>
+      </div>
+    </div>
+
+    <div class="footer-note">
+      Practice & indicator logic only. Short-term 1M / OTC signals do not guarantee accuracy.
+    </div>
+  </div>
+
+  <script>
+    const modeSelect = document.getElementById("modeSelect");
+    const pairSelect = document.getElementById("pairSelect");
+    const scanBtn = document.getElementById("scanBtn");
+    const statusText = document.getElementById("statusText");
+    const pairModeLabel = document.getElementById("pairModeLabel");
+    const signalText = document.getElementById("signalText");
+    const indText = document.getElementById("indText");
+    const bdTimeEl = document.getElementById("bdTime");
+    const countdownEl = document.getElementById("countdown");
+
+    let prices = Array.from({ length: 30 }, (_, i) => Number((1.082 + i * 0.00012).toFixed(5)));
+    let lastMinuteKey = "";
+
+    function calcEMA(values, period) {
+      const k = 2 / (period + 1);
+      let ema = values[0];
+      for (let i = 1; i < values.length; i++) {
+        ema = values[i] * k + ema * (1 - k);
+      }
+      return ema;
+    }
+
+    function calcRSI(values, period = 14) {
+      if (values.length <= period) return 50.0;
+      let gains = [];
+      let losses = [];
+      for (let i = 1; i < values.length; i++) {
+        const diff = values[i] - values[i - 1];
+        gains.push(diff > 0 ? diff : 0);
+        losses.push(diff < 0 ? Math.abs(diff) : 0);
+      }
+      const recentGains = gains.slice(-period);
+      const recentLosses = losses.slice(-period);
+      const avgGain = recentGains.reduce((a, b) => a + b, 0) / period;
+      const avgLoss = recentLosses.reduce((a, b) => a + b, 0) / period;
+      if (avgLoss === 0) return 100.0;
+      const rs = avgGain / avgLoss;
+      return Number((100 - 100 / (1 + rs)).toFixed(1));
+    }
+
+    function runScan() {
+      const mode = modeSelect.value;
+      const pair = pairSelect.value;
+      const vol = mode === "OTC" ? 0.00065 : 0.00035;
+      const step = (Math.random() * 2 - 1) * vol;
+      const nextPrice = Number(Math.max(0.0001, prices[prices.length - 1] + step).toFixed(5));
+
+      prices.push(nextPrice);
+      if (prices.length > 80) prices.shift();
+
+      const rsi = calcRSI(prices, 14);
+      const emaFast = calcEMA(prices.slice(-10), 5);
+      const emaSlow = calcEMA(prices.slice(-20), 13);
+
+      let sig = "WAIT";
+      let cls = "wait";
+      let trend = "Sideways";
+
+      if (rsi < 32 && emaFast >= emaSlow) {
+        sig = "UP (CALL)";
+        cls = "up";
+        trend = "Bullish";
+      } else if (rsi > 68 && emaFast <= emaSlow) {
+        sig = "DOWN (PUT)";
+        cls = "down";
+        trend = "Bearish";
+      }
+
+      pairModeLabel.textContent = `${mode} • ${pair}`;
+      signalText.textContent = sig;
+      signalText.className = `signal-text ${cls}`;
+      indText.textContent = `RSI: ${rsi} | Trend: ${trend} | Px: ${nextPrice}`;
+    }
+
+    function getBDParts() {
+      const now = new Date();
+      const bdDate = new Date(now.getTime() + 6 * 60 * 60 * 1000);
+      const hh = String(bdDate.getUTCHours()).padStart(2, "0");
+      const mm = String(bdDate.getUTCMinutes()).padStart(2, "0");
+      const ss = String(bdDate.getUTCSeconds()).padStart(2, "0");
+      const secLeft = ss === "00" ? 60 : 60 - Number(ss);
+      return {
+        timeStr: `${hh}:${mm}:${ss}`,
+        secLeft,
+        minuteKey: `${bdDate.getUTCFullYear()}-${bdDate.getUTCMonth()}-${bdDate.getUTCDate()}-${hh}:${mm}`
+      };
+    }
+
+    function tick() {
+      const { timeStr, secLeft, minuteKey } = getBDParts();
+      bdTimeEl.textContent = timeStr;
+      countdownEl.textContent = `${secLeft}s`;
+
+      if (minuteKey !== lastMinuteKey) {
+        lastMinuteKey = minuteKey;
+        runScan();
+      }
+    }
+
+    scanBtn.addEventListener("click", runScan);
+    modeSelect.addEventListener("change", runScan);
+    pairSelect.addEventListener("change", runScan);
+
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>
